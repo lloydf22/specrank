@@ -1,0 +1,66 @@
+{
+  "name": "specrank",
+  "version": "0.1.0",
+  "private": true,
+  "engines": {
+    "node": "22.x"
+  },
+  "scripts": {
+    "dev": "next dev",
+    "build": "prisma generate && next build",
+    "start": "next start",
+    "typecheck": "tsc --noEmit",
+    "db:push": "prisma db push",
+    "db:seed": "tsx prisma/seed.ts",
+    "db:migrate-templates": "node prisma/migrate-templates.mjs",
+    "db:reset-session": "node prisma/reset-session.mjs",
+    "postinstall": "prisma generate",
+    "test": "vitest run"
+  },
+  "prisma": {
+    "seed": "tsx prisma/seed.ts"
+  },
+  "dependencies": {
+    "@ai-sdk/anthropic": "^3.0.137",
+    "@ai-sdk/google": "^3.0.140",
+    "@ai-sdk/openai": "^3.0.135",
+    "@ai-sdk/react": "^3.0.323",
+    "@clerk/nextjs": "^7.9.23",
+    "@e2b/code-interpreter": "^2.8.3",
+    "@mediapipe/tasks-vision": "^1.2.0",
+    "@monaco-editor/react": "^4.7.0",
+    "@prisma/client": "^6.19.3",
+    "ai": "^6.0.320",
+    "class-variance-authority": "^0.7.1",
+    "clsx": "^2.1.1",
+    "jpeg-js": "^0.4.4",
+    "lucide-react": "^1.66.0",
+    "next": "^15.5.28",
+    "onnxruntime-node": "^1.31.1",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "tailwind-merge": "^3.7.0",
+    "zod": "^4.6.7"
+  },
+  "overrides": {
+    "e2b": {
+      "chalk": "^4.1.2"
+    },
+    "postcss": "$postcss",
+    "dompurify": "^3.5.2",
+    "effect": "^3.22.6",
+    "deepmerge-ts": "^8.0.0"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.6",
+    "@types/react": "^19.3.0",
+    "@types/react-dom": "^19.3.0",
+    "autoprefixer": "^10.6.2",
+    "postcss": "^8.5.32",
+    "prisma": "^6.19.3",
+    "tailwindcss": "^3.4.19",
+    "tsx": "^4.23.15",
+    "typescript": "^5.9.3",
+    "vitest": "^4.1.12"
+  }
+}

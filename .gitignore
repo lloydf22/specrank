@@ -1,0 +1,42 @@
+# --- dependencies & build output ---
+node_modules
+.next
+.next-check
+out
+next-env.d.ts
+*.tsbuildinfo
+
+# --- secrets: NEVER commit. Only .env.example (placeholders) is tracked. ---
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+service-account*.json
+
+# --- proctoring media: candidate faces, voices and screens. Never commit. ---
+.proctor-data
+
+# --- deployment ---
+.vercel
+
+# --- logs, OS and editor noise ---
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+.DS_Store
+Thumbs.db
+.idea
+.vscode/*
+!.vscode/extensions.json
+
+# --- scratch / temp files ---
+*.tmp
+*.tmp.*
+.tmp-*
+scratch
+
+# Local notes
+CLAUDE.md

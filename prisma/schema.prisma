@@ -1,0 +1,299 @@
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+generator client {
+  provider      = "prisma-client-js"
+  // Windows (local dev), Debian/WSL (checks), RHEL (Vercel/AWS Lambda runtime).
+  binaryTargets = ["native", "windows", "debian-openssl-3.0.x", "rhel-openssl-3.0.x"]
+}
+
+enum BillingMode {
+  BYOK
+  PREPAID_CREDITS
+  // Platform keys, no balance: every begun interview is logged in UsageEvent and the owner invoices from that.
+  INVOICED
+}
+
+enum ModelProvider {
+  GOOGLE
+  OPENAI
+  ANTHROPIC
+}
+
+enum PositionStatus {
+  OPEN
+  CLOSED
+}
+
+enum SessionStatus {
+  PENDING
+  LOBBY // candidate opened the link and is in the pre-flight lobby
+  IN_PROGRESS
+  REVIEW // finished, but proctoring raised something an admin must look at
+  COMPLETED
+  EXPIRED
+  FLAGGED_FOR_ABUSE
+}
+
+enum ModuleMode {
+  STEERING_ONLY // AI supervisor mode: Monaco is a read-only diff, candidate prompts the junior AI
+  ALGORITHMIC_DSA // pure human coding: AI chat disabled, Monaco editable, runtime/memory limits
+  HYBRID // prompt the AI for scaffolding AND edit code by hand
+  TEST_AUTHORING // (not implemented yet) candidate writes tests to break seeded AI code
+  CODE_AUDIT // (not implemented yet) static review with inline security/logic comments
+  PR_AUDIT // review a junior+AI pull request; verdict, justification, optional patch (no real-time correctness feedback)
+}
+
+model Company {
+  id                     String              @id @default(uuid())
+  name                   String
+  billingMode            BillingMode         @default(BYOK)
+  prepaidCredits         Int                 @default(3) // Free trial interviews
+  // AES-256-GCM encrypted strings (format: iv:authTag:ciphertext)
+  encryptedGoogleKey     String?
+  encryptedOpenaiKey     String?
+  encryptedAnthropicKey  String?
+  preferredProvider      ModelProvider       @default(GOOGLE)
+  // New sign-ups are created unapproved (lib/admin.ts) and can look around but not create, invite or run anything until the
+  // platform owner approves them. Default true so companies that existed before this column stay approved.
+  approved               Boolean             @default(true)
+  // Owner-only: agreed price per begun interview in US cents (used by the usage page to total an invoice). null = not set.
+  pricePerInterviewCents Int?
+  // Platform-owner overrides per role (model ids). null = use the provider default. Only the owner can set these.
+  coderModel             String?
+  orchestratorModel      String?
+  gatekeeperModel        String?
+  modelRequests          ModelRequest[]
+  createdAt              DateTime            @default(now())
+  templates              InterviewTemplate[]
+  positions              Position[]
+  assessments            Assessment[]
+}
+
+// LEGACY: single-scenario tests. Superseded by Assessment/AssessmentModule; kept so existing data isn't dropped.
+model InterviewTemplate {
+  id                String             @id @default(uuid())
+  companyId         String
+  company           Company            @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  title             String
+  language          String // "python" | "typescript"
+  scenarioMarkdown  String // Shown to candidate
+  canaryToken       String // Hidden zero-width/semantic trap embedded in scenario
+  starterCode       String // Initial code in Pane 2
+  unitTestSuite     String // Hidden test code executed in sandbox (NEVER sent to client)
+  // JSON array of SeededMutation: { id, name, requirement, detectionCriteria, injectionInstruction, resolutionCriteria, linkedTestName }
+  seededMutations   Json
+  orchestratorModel String             @default("gemini-3.5-flash")
+  coderModel        String             @default("gemini-2.5-flash")
+  maxTurns          Int                @default(8)
+  timeLimitMinutes  Int                @default(45)
+  tokenCeiling      Int                @default(75000)
+  createdAt         DateTime           @default(now())
+  sessions          InterviewSession[]
+  positions         Position[]
+}
+
+// A job opening. Candidates are invited per position; the position decides which test they take,
+// and is where results and applicant information are ranked. A template can serve many positions.
+model Position {
+  id           String             @id @default(uuid())
+  companyId    String
+  company      Company            @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  templateId   String? // legacy (pre-assessments); superseded by assessmentId
+  template     InterviewTemplate? @relation(fields: [templateId], references: [id])
+  assessmentId String?
+  assessment   Assessment?        @relation(fields: [assessmentId], references: [id])
+  title        String
+  description  String?
+  status       PositionStatus     @default(OPEN)
+  createdAt    DateTime           @default(now())
+  sessions     InterviewSession[]
+}
+
+// One row per interview a candidate BEGINS (written in the same transaction as the status change). Deliberately not linked to
+// the session by a foreign key and holding no candidate data, so deleting attempts or closing a position never erases what a
+// company owes. The owner can mark a row not billable (e.g. technical failure).
+model UsageEvent {
+  id        String   @id @default(uuid())
+  companyId String
+  sessionId String
+  at        DateTime @default(now())
+  billable  Boolean  @default(true)
+  note      String?
+
+  @@unique([sessionId])
+  @@index([companyId, at])
+}
+
+model InterviewSession {
+  id                   String             @id @default(uuid())
+  templateId           String? // legacy (pre-assessments)
+  template             InterviewTemplate? @relation(fields: [templateId], references: [id])
+  positionId           String? // null for sessions created before positions existed
+  position             Position?          @relation(fields: [positionId], references: [id], onDelete: SetNull)
+  candidateName        String
+  candidateEmail       String
+  accessToken          String             @unique
+  status               SessionStatus      @default(PENDING)
+  startedAt            DateTime?
+  expiresAt            DateTime? // Set to startedAt + timeLimitMinutes on init
+  completedAt          DateTime?
+  turnsUsed            Int                @default(0)
+  strikeCount          Int                @default(0) // 3 strikes = FLAGGED_FOR_ABUSE
+  totalTokensUsed      Int                @default(0)
+  activeMutationIds    Json               @default("[]") // Array of currently active seeded bug IDs
+  latestCode           String?
+  deterministicScore   Float? // 0-100 based on final hidden test pass rate
+  qualitativeScore     Float? // 0-100 from Evaluator LLM
+  integrityPenalty     Float              @default(0)
+  finalScore           Float? // (0.7 * deterministic) + (0.3 * qualitative) - penalty
+  evalReport           Json? // Full Zod-validated EvaluationReportSchema
+  turns                SessionTurn[]
+  telemetryEvents      TelemetryEvent[]
+  createdAt            DateTime           @default(now())
+  assessment           Assessment?        @relation(fields: [assessmentId], references: [id])
+  assessmentId         String?
+  currentModuleIndex   Int                @default(0)
+  moduleStartedAt      DateTime?
+  moduleResults        Json               @default("[]") // one entry per finished module (scores, tests, final code, duration)
+  baselineSnapshotPath String? // storage path of the lobby webcam snapshot
+  needsReview          Boolean            @default(false) // set by confirmed proctoring incidents; session ends as REVIEW
+  reviewReason         String?
+  // PR_AUDIT in-progress state for the CURRENT module: locked verdict + timestamp, justification, probe history.
+  auditState           Json?
+  proctorEscalations   Int                @default(0) // Tier-2 (LLM) frame verifications used
+  mediaPurgedAt        DateTime? // set when the retention job deleted this session's recordings and snapshots
+  lastRunAt            DateTime? // when this candidate last started a sandbox run; shared across servers (see lib/runThrottle.ts)
+  // When the candidate ticked the consent box in the lobby and pressed Begin (evidence of consent).
+  consentAt            DateTime?
+  inviteExpiresAt      DateTime? // an unused invitation stops working after this (null = never); ignored once the exam has started
+}
+
+model SessionTurn {
+  id                    String           @id @default(uuid())
+  sessionId             String
+  session               InterviewSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  moduleIndex           Int              @default(0)
+  turnNumber            Int
+  candidatePrompt       String
+  responseText          String? // PR_AUDIT: the junior AI's chat reply (kept for the AI-influence audit)
+  moderationPassed      Boolean          @default(true)
+  moderationReason      String?
+  // NOTE: README declared `type TurnMutationState = Json`, which is not valid Prisma; stored as Json.
+  activeMutationsBefore Json?
+  activeMutationsAfter  Json? // Which seeded bugs remained after this prompt
+  generatedCode         String?
+  previousCode          String?
+  testResults           Json? // { passed: number, total: number, cases: [{ name, passed, errorSummary }] }
+  tokensUsed            Int              @default(0)
+  createdAt             DateTime         @default(now())
+}
+
+model TelemetryEvent {
+  id        String           @id @default(uuid())
+  sessionId String
+  session   InterviewSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  eventType String // "EXTERNAL_PASTE" | "TAB_BLUR" | "CANARY_DETECTED" | "ABNORMAL_CADENCE"
+  severity  String // "LOW" | "MEDIUM" | "HIGH" | "CRITICAL"
+  metadata  Json // { pastedLength, timeSinceBlurMs, wpm, snippet }
+  createdAt DateTime         @default(now())
+}
+
+// A multi-stage test: an ordered list of modules a candidate works through under one overall clock.
+model Assessment {
+  id                    String             @id @default(uuid())
+  orgId                 String // Clerk org id == Company.id
+  company               Company            @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  title                 String
+  description           String?
+  totalTimeLimitMinutes Int                @default(60)
+  // false = no camera/screen/audio capture, no lobby device checks, no frame verification (used for example exams).
+  proctoringEnabled     Boolean            @default(true)
+  // Shown first in the candidate lobby (e.g. "this is an example exam...").
+  introMessage          String?
+  // Set = hidden from pickers (new positions/invites); existing positions, sessions and reports are untouched.
+  archivedAt            DateTime?
+  modules               AssessmentModule[]
+  sessions              InterviewSession[]
+  positions             Position[]
+  createdAt             DateTime           @default(now())
+  updatedAt             DateTime           @updatedAt
+}
+
+model AssessmentModule {
+  id                  String     @id @default(uuid())
+  assessmentId        String
+  assessment          Assessment @relation(fields: [assessmentId], references: [id], onDelete: Cascade)
+  orderIndex          Int
+  title               String
+  description         String?
+  mode                ModuleMode
+  timeLimitSec        Int        @default(1800)
+  allowCodeEdit       Boolean    @default(false) // Monaco writable
+  allowModelChat      Boolean    @default(true) // prompt box enabled
+  maxTurns            Int        @default(8)
+  timeoutMs           Int        @default(10000) // sandbox run timeout
+  memoryLimitMb       Int        @default(256) // sandbox memory cap
+  language            String     @default("python")
+  problemMarkdown     String // shown to the candidate (scenario or problem spec)
+  starterCode         String     @default("")
+  testSuiteCode       String // HIDDEN suite: never sent to the client
+  publicTestSuiteCode String     @default("") // optional public examples shown on "Run Code"
+  solutionReference   String? // reference solution (admin only)
+  // STEERING_ONLY / HYBRID extras (carried over from InterviewTemplate)
+  seededMutations     Json       @default("[]")
+  canaryToken         String     @default("_ctx_v9")
+  orchestratorModel   String     @default("gemini-3.5-flash")
+  coderModel          String     @default("gemini-2.5-flash")
+  tokenCeiling        Int        @default(75000)
+  // PR_AUDIT only: ground truth + the junior's implementation. NEVER sent to the candidate.
+  // { isActuallyProductionReady, flawCategory?, flawExplanation?, allowPatchStage, proposedCode }
+  prMetadata          Json?
+
+  @@unique([assessmentId, orderIndex])
+}
+
+// Demo / pilot requests from the public landing page. Platform-level (NOT tenant data): only the platform owner reads these.
+model Lead {
+  id        String    @id @default(uuid())
+  name      String
+  email     String
+  company   String
+  role      String?
+  hiring    String? // rough hiring volume, free choice from the form
+  message   String?
+  createdAt DateTime  @default(now())
+  handledAt DateTime?
+}
+
+enum ModelRequestStatus {
+  PENDING
+  APPROVED
+  DECLINED
+}
+
+// A company asking for a different generation (coder) model, e.g. Claude. The platform owner decides.
+model ModelRequest {
+  id            String             @id @default(uuid())
+  companyId     String
+  company       Company            @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  provider      ModelProvider
+  note          String?
+  status        ModelRequestStatus @default(PENDING)
+  requestedBy   String // Clerk user id
+  resolvedModel String? // model id the owner granted
+  createdAt     DateTime           @default(now())
+  resolvedAt    DateTime?
+}
+
+// Sliding-window rate limiting shared across serverless instances (see lib/rateLimit.ts). Rows expire within a day.
+model RateHit {
+  id  String   @id @default(uuid())
+  key String
+  at  DateTime @default(now())
+
+  @@index([key, at])
+  @@index([at])
+}

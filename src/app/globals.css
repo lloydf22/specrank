@@ -1,0 +1,61 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --background: 224 25% 8%;
+  --foreground: 210 20% 92%;
+  --card: 224 22% 11%;
+  --muted: 224 18% 16%;
+  --muted-foreground: 215 14% 62%;
+  --border: 224 16% 22%;
+  --primary: 160 70% 45%;
+  --primary-foreground: 224 25% 8%;
+  --destructive: 0 72% 55%;
+}
+
+/* Marketing page: base dark theme, plus a deeper "navy" variant for alternating bands */
+.theme-dark {
+  --background: 224 25% 8%;
+  --foreground: 210 20% 92%;
+  --card: 224 22% 11%;
+  --muted: 224 18% 16%;
+  --muted-foreground: 215 14% 62%;
+  --border: 224 16% 22%;
+  --primary: 160 70% 45%;
+  --primary-foreground: 224 25% 8%;
+  --destructive: 0 72% 55%;
+}
+.theme-navy {
+  --background: 224 30% 5%;
+  --foreground: 210 20% 92%;
+  --card: 224 22% 9%;
+  --muted: 224 18% 13%;
+  --muted-foreground: 215 14% 62%;
+  --border: 224 16% 18%;
+  --primary: 160 70% 45%;
+  --primary-foreground: 224 25% 8%;
+  --destructive: 0 72% 55%;
+}
+
+html, body { height: 100%; }
+body { @apply bg-background text-foreground antialiased; font-family: ui-sans-serif, system-ui, sans-serif; }
+* { @apply border-border; }
+
+/* Clerk's org/user widgets default to dark text; the app is dark, so force readable text on the nav and its popovers. */
+.cl-organizationSwitcherTrigger,
+.cl-organizationSwitcherTrigger *,
+.cl-organizationPreviewMainIdentifier,
+.cl-organizationPreviewSecondaryIdentifier,
+.cl-userButtonTrigger,
+.cl-userButtonOuterIdentifier {
+  color: hsl(var(--foreground)) !important;
+}
+.cl-organizationSwitcherPopoverCard,
+.cl-userButtonPopoverCard {
+  background-color: hsl(var(--card)) !important;
+}
+.cl-organizationSwitcherPopoverCard *,
+.cl-userButtonPopoverCard * {
+  color: hsl(var(--foreground));
+}
